@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Network Visualizer</title>
+  <link rel="stylesheet" href="style.css">
+
+  <script src="https://unpkg.com/cytoscape/dist/cytoscape.min.js"></script>
+  <script src="https://unpkg.com/cytoscape-edgehandles/cytoscape-edgehandles.js"></script>
+</head>
+
+<body>
+  <div id="cy"></div>
+
+  <script src="app.js"></script>
+
+  <div id="info-panel">
+  <button id="panel-close">✕</button>
+  <h2 id="panel-name"></h2>
+
+  <label>Institution</label>
+  <input id="panel-institution" type="text" placeholder="e.g. MIT" />
+
+  <label>Role / Title</label>
+  <input id="panel-role" type="text" placeholder="e.g. Professor" />
+
+  <label>Email</label>
+  <input id="panel-email" type="text" placeholder="e.g. name@example.com" />
+
+  <label>Comments</label>
+  <textarea id="panel-comments" placeholder="Notes about this person..."></textarea>
+</div>
+
+<div id="toolbar">
+  <button id="btn-save">💾 Save</button>
+  <button id="btn-load">📂 Load</button>
+  <button id="btn-toggle-groups">Collapse All Groups</button>
+  <button id="btn-show-all">👁 Show All</button>
+  <button id="btn-clear">🗑 Clear</button>
+  <input id="file-input" type="file" accept=".json" style="display:none" />
+</div>
+
+<div id="edge-panel">
+  <button id="edge-panel-close">✕</button>
+  <h2>Connection</h2>
+
+  <label>Strength</label>
+  <div id="strength-display">5</div>
+  <input id="panel-strength" type="range" min="1" max="10" value="5" />
+
+  <label class="toggle-label">
+    <input id="panel-potential" type="checkbox" />
+    Potential connection (dotted)
+  </label>
+</div>
+
+<div id="group-panel">
+  <button id="group-panel-close">✕</button>
+  <h2 id="group-panel-name">Group</h2>
+
+  <label>Group Name</label>
+  <input id="group-panel-label" type="text" />
+
+  <label>Members</label>
+  <ul id="group-member-list"></ul>
+
+  <label>Emails</label>
+  <ul id="group-email-list"></ul>
+
+  <label>Institutions</label>
+  <ul id="group-institution-list"></ul>
+
+  <label>Notes</label>
+  <textarea id="group-panel-comments" placeholder="Notes about this group..."></textarea>
+
+  <button id="group-collapse-btn">Collapse</button>
+  <button id="group-expand-btn" style="display:none">Expand</button>
+</div>
+
+<button id="btn-help">? Help</button>
+
+<div id="help-panel">
+  <button id="help-panel-close">✕</button>
+  <h2>How to Use</h2>
+
+  <h3>Nodes</h3>
+  <ul>
+    <li><strong>n</strong> — Add a new person at mouse position</li>
+    <li><strong>Double-click</strong> a node — Rename it inline</li>
+    <li><strong>Click</strong> a node — Select as edge source</li>
+    <li><strong>Click</strong> another node — Draw a connection</li>
+    <li><strong>i</strong> while hovering a node — Open info panel</li>
+    <li><strong>Delete</strong> — Remove selected node or edge</li>
+  </ul>
+
+  <h3>Edges</h3>
+  <ul>
+    <li><strong>Click</strong> an edge — Open edge panel to set strength or mark as potential</li>
+    <li><strong>Hover</strong> an edge — Highlights it in red</li>
+  </ul>
+
+  <h3>Groups</h3>
+  <ul>
+    <li><strong>Shift-click</strong> multiple nodes — Select for grouping</li>
+    <li><strong>g</strong> — Create a group from selected nodes</li>
+    <li><strong>Drag</strong> a node onto a group — Add to that group</li>
+    <li><strong>i</strong> while hovering a group — Open group panel</li>
+    <li><strong>Collapse</strong> — Hide members, show group node</li>
+    <li><strong>Expand</strong> — Show members, hide group node</li>
+  </ul>
+
+  <h3>Ties</h3>
+  <ul>
+    <li><strong>Shift-click</strong> multiple nodes — Select for grouping</li>
+    <li><strong>t</strong> — Create a tie from selected nodes</li>
+    <li><strong>Shift-click (again)</strong> multiple nodes — Select for grouping</li>
+    <li><strong>t (again)</strong> — Create a tie from selected nodes</li>
+  </ul>
+
+  <h3>Webbs</h3>
+  <ul>
+    <li><strong>Shift-click</strong> multiple nodes — Select for grouping</li>
+    <li><strong>w</strong> — Create a webb from selected nodes</li>
+  </ul>
+
+  <h3>Saving</h3>
+  <ul>
+    <li><strong>💾 Save</strong> — Download the graph as a .json file</li>
+    <li><strong>📂 Load</strong> — Load a previously saved .json file</li>
+  </ul>
+</div>
+
+</body>
+</html>
