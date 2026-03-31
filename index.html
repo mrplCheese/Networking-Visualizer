@@ -23,6 +23,13 @@
   <label>Role / Title</label>
   <input id="panel-role" type="text" placeholder="e.g. Professor" />
 
+    <label>Tags</label>
+    <div id="tag-container"></div>
+    <div id="tag-input-row">
+      <input id="panel-tag-input" type="text" placeholder="Add a tag..." />
+      <button id="btn-add-tag">+</button>
+    </div>
+
   <label>Email</label>
   <input id="panel-email" type="text" placeholder="e.g. name@example.com" />
 
@@ -36,6 +43,8 @@
   <button id="btn-toggle-groups">Collapse All Groups</button>
   <button id="btn-show-all">👁 Show All</button>
   <button id="btn-clear">🗑 Clear</button>
+  <button id="btn-paint-panel">🎨 Paints</button>
+  <button id="btn-settings">⚙️ Settings</button> 
   <input id="file-input" type="file" accept=".json" style="display:none" />
 </div>
 
@@ -51,6 +60,9 @@
     <input id="panel-potential" type="checkbox" />
     Potential connection (dotted)
   </label>
+
+  <label>Comments</label>
+  <textarea id="edge-panel-comments" placeholder="Notes about this connection..."></textarea>
 </div>
 
 <div id="group-panel">
@@ -66,8 +78,13 @@
   <label>Emails</label>
   <ul id="group-email-list"></ul>
 
+  <button id="btn-group-email">✉️ Email Group</button>
+
   <label>Institutions</label>
   <ul id="group-institution-list"></ul>
+
+  <label>Tags</label>
+  <div id="group-tag-container"></div>
 
   <label>Notes</label>
   <textarea id="group-panel-comments" placeholder="Notes about this group..."></textarea>
@@ -129,5 +146,68 @@
   </ul>
 </div>
 
+<div id="paint-panel">
+  <button id="paint-panel-close">✕</button>
+  <h2>Paints</h2>
+
+  <div id="paint-list"></div>
+
+  <hr />
+  <h3>New Paint</h3>
+  <label>Paint Name</label>
+    <input id="new-paint-name" type="text" placeholder="e.g. GT Professor" />
+  <label>Institution</label>
+    <input id="new-paint-institution" type="text" placeholder="e.g. Georgia Tech" />
+  <label>Role / Title</label>
+    <input id="new-paint-role" type="text" placeholder="e.g. Professor" />
+  <label>Tags</label>
+  <div id="paint-tag-container"></div>
+  <div id="tag-input-row">
+    <input id="new-paint-tags" type="text" placeholder="Add a tag..." />
+    <button id="btn-add-paint-tag">+</button>
+  </div>
+  <label>Comments</label>
+    <textarea id="new-paint-comments" placeholder="Default notes..."></textarea>
+    <button id="btn-add-paint">Add Paint</button>
+</div>
+
+<div id="settings-panel">
+  <button id="settings-panel-close">✕</button>
+  <h2>Settings</h2>
+
+  <h3>Node Size Scaling</h3>
+  <label>Base Size</label>
+  <input id="setting-base-size" type="number" min="10" max="80" value="30" />
+  <label>Size per Connection</label>
+  <input id="setting-size-per-edge" type="number" min="1" max="20" value="10" />
+
+  <h3>Default Edge</h3>
+  <label>Default Strength (1-10)</label>
+  <input id="setting-default-strength" type="range" min="1" max="10" value="5" />
+  <div id="setting-strength-display">5</div>
+  <label>Default Style</label>
+  <select id="setting-default-style">
+    <option value="solid">Solid</option>
+    <option value="dashed">Dashed</option>
+  </select>
+
+  <h3>Group Edge Inheritance</h3>
+  <label>When creating a group, inherit:</label>
+  <select id="setting-inheritance">
+    <option value="all">All edges</option>
+    <option value="solid">Only solid edges</option>
+    <option value="dashed">Only dashed (potential) edges</option>
+    <option value="none">No edges</option>
+  </select>
+
+  <h3>Golden Standard</h3>
+  <p style="font-size:12px;color:#666;">Define the ideal tag composition for a group. Groups will show a progress indicator.</p>
+  <div id="golden-standard-list"></div>
+  <div id="tag-input-row">
+    <input id="golden-tag-input" type="text" placeholder="Tag name..." />
+    <input id="golden-tag-count" type="number" min="1" value="1" style="width:60px;" />
+    <button id="btn-add-golden-tag">+</button>
+  </div>
+</div>
 </body>
 </html>

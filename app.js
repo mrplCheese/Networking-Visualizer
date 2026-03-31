@@ -35,6 +35,15 @@ const cy = cytoscape({
 
 const groups = {}; // groupId -> { label, memberIds }
 
+// Settings state
+const settings = {
+  baseSize: 30,
+  sizePerEdge: 10,
+  defaultStrength: 5,
+  defaultStyle: 'solid',
+  inheritance: 'all'
+};
+
 let mousepos = { x: 0, y: 0 };
 cy.on('mousemove', (e) => {
   mousepos = e.Position;
@@ -45,6 +54,7 @@ document.addEventListener('mousemove', (e) => {
   rawmousepos = { x: e.clientX, y: e.clientY };
 });
 
+let hoveredEdge = null;
 
 function addPerson(position) {
   const id = crypto.randomUUID();
@@ -55,6 +65,7 @@ function addPerson(position) {
   graphModel.nodes.push(node);
   const added = cy.add(node);
   editLabel(added);  // <-- immediately prompt for name
+  if (activePaint) added.ungrabify(); // prevent dragging if paint mode is active
   return added; // <-- add this
 }
 
@@ -121,16 +132,19 @@ function addRelationship(source, target) {
       id: crypto.randomUUID(),
       source,
       target,
-      strength: 5,
-      potential: false
+      strength: settings.defaultStrength,
+      potential: settings.defaultStyle === 'dashed'
     }
   };
 
   graphModel.edges.push(edge);
   const added = cy.add(edge);
+  updateGroupEdges(source);
+  updateGroupEdges(target);
+
     added.style({
-    'line-color': getStrengthColor(5),
-    'line-style': 'solid',
+    'line-color': getStrengthColor(settings.defaultStrength),
+    'line-style': settings.defaultStyle
     //'width': 2.5
   });
 }
@@ -172,14 +186,79 @@ document.addEventListener("keydown", (e) => {
     setTimeout(() => editLabel(added), 0);
     console.log("Added node at center");
   }
-  if (e.key === 'i' && hoveredNode){
-     if (hoveredNode.data('isGroup')) {
-    openGroupPanel(hoveredNode);
-  } else {
-    openPanel(hoveredNode);
+  if (e.key === 'i') {
+  if (hoveredNode) {
+    if (hoveredNode.data('isGroup')) {
+      openGroupPanel(hoveredNode);
+    } else {
+      openPanel(hoveredNode);
+    }
+  } else if (hoveredEdge) {
+    openEdgePanel(hoveredEdge);
+  }
+}
+  if (e.key === 'd') {
+  if (selectedNodes.size !== 2) return;
+
+  const [sourceId, targetId] = [...selectedNodes];
+  
+  // Use Cytoscape's built-in dijkstra
+  const dijkstra = cy.elements().dijkstra({
+    root: cy.getElementById(sourceId),
+    undirected: true
+  });
+
+  const pathToTarget = dijkstra.pathTo(cy.getElementById(targetId));
+
+  if (pathToTarget.length === 0) {
+    // No path exists
+    cy.nodes().forEach(n => n.style('opacity', 0.2));
+    cy.edges().forEach(e => e.style('opacity', 0.2));
+    setTimeout(() => {
+      cy.nodes().forEach(n => n.style('opacity', 1));
+      cy.edges().forEach(e => e.style('opacity', 1));
+    }, 2000);
+    return;
   }
 
-  } 
+  // Dim everything first
+  cy.nodes().style('opacity', 0.2);
+  cy.edges().style('opacity', 0.2);
+
+  // Highlight the path
+  pathToTarget.nodes().style({
+    'opacity': 1,
+    'border-width': 3,
+    'border-color': '#f39c12'
+  });
+  pathToTarget.edges().style({
+    'opacity': 1,
+    'line-color': '#f39c12'
+  });
+
+  // Clear selection
+  [...selectedNodes].forEach(id => {
+    cy.getElementById(id).style({ 'border-width': 0 });
+  });
+  selectedNodes.clear();
+
+  // Reset after 3 seconds
+  setTimeout(() => {
+    cy.nodes().style('opacity', 1);
+    cy.edges().forEach(edge => {
+      edge.style({
+        'opacity': 1,
+        'line-color': getStrengthColor(edge.data('strength') || 5)
+      });
+    });
+    cy.nodes().forEach(node => {
+      node.style({
+        'border-width': 0,
+        'background-color': getInstitutionColor(node.data('institution'))
+      });
+    });
+  }, 3000);
+}
   if (e.key === 'g') {
     createGroup();
   }
@@ -259,10 +338,18 @@ cy.on('mouseout', 'edge', (e) => {
   }
 });
 
-// Delete selected edge with Delete key
-cy.on('tap', 'edge', (e) => {
-  cy.$(':selected').unselect();
-  e.target.select();
+cy.on('mouseover', 'edge', (e) => {
+  hoveredEdge = e.target;
+  e.target.style('line-color', '#e74c3c');
+});
+
+cy.on('mouseout', 'edge', (e) => {
+  hoveredEdge = null;
+  if (panelNode && e.target.connectedNodes().has(panelNode)) {
+    e.target.style('line-color', '#f39c12');
+  } else {
+    e.target.style('line-color', getStrengthColor(e.target.data('strength') || 5));
+  }
 });
 
 cy.on('mouseover', 'node', (e) => {
@@ -296,6 +383,17 @@ document.addEventListener('keydown', (e) => {
       });
       graphModel.nodes = graphModel.nodes.filter(nd => nd.data.id !== node.id());
     });
+
+    selectedNodes.forEach(node => {
+  const nodeId = node.id();
+  // Remove from any group it belongs to
+  Object.entries(groups).forEach(([groupId, group]) => {
+    if (group.memberIds.includes(nodeId)) {
+      group.memberIds = group.memberIds.filter(id => id !== nodeId);
+      updateGroupProgressDisplay(groupId);
+    }
+  });
+});
 
     cy.remove(selectedNodes);
     cy.remove(selectedEdges);
@@ -340,6 +438,7 @@ let panelNode = null;
 function openPanel(node) {
   panelNode = node;
   const data = node.data();
+  refreshTagDisplay();
 
   document.getElementById('panel-name').textContent = data.label || 'Unnamed';
   document.getElementById('panel-institution').value = data.institution || '';
@@ -394,7 +493,11 @@ function saveGraph() {
     nodes: graphModel.nodes,
     edges: graphModel.edges,
     institutionColors,
-    groups
+    tagColors,
+    groups,
+    paints,
+    settings,
+    goldenStandard
   };
 
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -422,6 +525,17 @@ function loadGraph(file) {
     // Restore institution colors
     if (data.institutionColors) {
       Object.assign(institutionColors, data.institutionColors);
+    }
+    if (data.tagColors) Object.assign(tagColors, data.tagColors);
+    if (data.paints) {
+      Object.assign(paints, data.paints);
+      renderPaintList();
+    }
+    if (data.settings) Object.assign(settings, data.settings);
+    if (data.goldenStandard) {
+      Object.assign(goldenStandard, data.goldenStandard);
+      renderGoldenStandard();
+      updateAllGroupProgress();
     }
 
     // Add regular nodes first
@@ -456,6 +570,11 @@ function loadGraph(file) {
         });
       });
     }
+
+    if (data.paints) {
+      Object.assign(paints, data.paints);
+      renderPaintList();
+  } 
 
     // Add valid edges only
     graphModel.edges = data.edges;
@@ -520,7 +639,8 @@ function openEdgePanel(edge) {
   document.getElementById('panel-strength').value = strength;
   document.getElementById('strength-display').textContent = strength;
   document.getElementById('panel-potential').checked = potential;
-
+  document.getElementById('edge-panel-comments').value = edge.data('comments') || '';
+  
   edgePanel.classList.add('open');
 }
 
@@ -557,12 +677,13 @@ document.getElementById('panel-potential').addEventListener('change', (e) => {
   if (modelEdge) modelEdge.data.potential = potential;
 });
 
-// Open edge panel on tap
-cy.on('tap', 'edge', (e) => {
-  cy.$(':selected').unselect();
-  e.target.select();
-  openEdgePanel(e.target);
+document.getElementById('edge-panel-comments').addEventListener('input', (e) => {
+  if (!panelEdge) return;
+  panelEdge.data('comments', e.target.value);
+  const modelEdge = graphModel.edges.find(ed => ed.data.id === panelEdge.id());
+  if (modelEdge) modelEdge.data.comments = e.target.value;
 });
+
 
 
 let selectedNodes = new Set();
@@ -572,6 +693,8 @@ let tieGroup = null; // first batch of shift-clicked nodes waiting to be tied
 
 // Track shift-clicked nodes for grouping
 cy.on('tap', 'node', (e) => {
+  // Apply paint on node tap when paint mode is active
+  if (activePaint) { applyPaint(e.target); return; }
   if (e.originalEvent.shiftKey) {
     const node = e.target;
     if (node.data('isGroup')) return; // don't allow selecting group nodes for grouping
@@ -653,7 +776,6 @@ function createGroup() {
     }
   });
 
-  
 
   // Clear selection styling
   memberIds.forEach(id => {
@@ -671,12 +793,17 @@ function createGroup() {
       const sourceId = edge.data('source');
       const targetId = edge.data('target');
       const otherId = sourceId === id ? targetId : sourceId;
+      const potential = edge.data('potential') || false;
 
       // Only add if the other node is not also in the group
       if (!memberIds.includes(otherId)) {
-        const existing = externalTargets.get(otherId);
-        const potential = edge.data('potential') || false;
-        externalTargets.set(otherId, existing === false ? false : potential);
+        // Check inheritance setting
+      if (settings.inheritance === 'none') return;
+      if (settings.inheritance === 'solid' && potential) return;
+      if (settings.inheritance === 'dashed' && !potential) return;
+      const existing = externalTargets.get(otherId);
+      //const potential = edge.data('potential') || false;
+      externalTargets.set(otherId, existing === false ? false : potential);
       }
     });
   });
@@ -701,11 +828,14 @@ externalTargets.forEach((potential, targetId) => {
 });
 
   selectedNodes.clear();
+  updateAllGroupProgress();
 }
 
 function openGroupPanel(node) {
   const groupId = node.id();
   const group = groups[groupId];
+  // At the start of the memberIds.forEach in openGroupPanel:
+  group.memberIds = group.memberIds.filter(id => cy.getElementById(id).length > 0);
   if (!group) return;
 
   panelGroup = node;
@@ -717,6 +847,42 @@ function openGroupPanel(node) {
   const memberList = document.getElementById('group-member-list');
   memberList.innerHTML = '';
   
+  group.memberIds.forEach(id => {
+  const member = cy.getElementById(id);
+  const data = member.data();
+
+  const li = document.createElement('li');
+  li.style.cssText = 'display:flex; align-items:center; justify-content:space-between;';
+
+  const name = document.createElement('span');
+  name.textContent = data.label || 'Unnamed';
+
+  const removeBtn = document.createElement('button');
+  removeBtn.textContent = '✕';
+  removeBtn.style.cssText = 'background:none; border:none; color:#ccc; cursor:pointer; font-size:13px;';
+  removeBtn.addEventListener('mouseover', () => removeBtn.style.color = '#e74c3c');
+  removeBtn.addEventListener('mouseout', () => removeBtn.style.color = '#ccc');
+
+  removeBtn.addEventListener('click', () => {
+    // Remove from group
+    group.memberIds = group.memberIds.filter(mid => mid !== id);
+
+    // If group is collapsed, make the node visible again
+    if (group.collapsed) {
+      member.style('display', 'element');
+    }
+
+    updateGroupProgressDisplay(panelGroup.id());
+
+    // Refresh the panel
+    openGroupPanel(panelGroup);
+  });
+
+  li.appendChild(name);
+  li.appendChild(removeBtn);
+  memberList.appendChild(li);
+});
+  
   const emailList = document.getElementById('group-email-list');
   emailList.innerHTML = '';
   
@@ -724,15 +890,31 @@ function openGroupPanel(node) {
   institutionList.innerHTML = '';
   
   const institutions = new Set();
-
+  group.memberIds = group.memberIds.filter(id => cy.getElementById(id).length > 0);
   group.memberIds.forEach(id => {
     const member = cy.getElementById(id);
     const data = member.data();
+    
+  // After the institutions section in openGroupPanel:
+const groupTagContainer = document.getElementById('group-tag-container');
+groupTagContainer.innerHTML = '';
 
-    // Member name
-    const li = document.createElement('li');
-    li.textContent = data.label || 'Unnamed';
-    memberList.appendChild(li);
+const tagCounts = {};
+group.memberIds.forEach(id => {
+  const member = cy.getElementById(id);
+  const tags = member.data('tags') || [];
+  tags.forEach(tag => {
+    tagCounts[tag] = (tagCounts[tag] || 0) + 1;
+  });
+});
+
+Object.entries(tagCounts).forEach(([tag, count]) => {
+  const chip = document.createElement('span');
+  chip.className = 'tag-chip';
+  chip.style.background = getTagColor(tag);
+  chip.textContent = count > 1 ? `${tag} ×${count}` : tag;
+  groupTagContainer.appendChild(chip);
+});
 
     // Email
     if (data.email) {
@@ -880,6 +1062,52 @@ document.getElementById('btn-toggle-groups').addEventListener('click', () => {
     allGroupsCollapsed ? 'Expand All Groups' : 'Collapse All Groups';
 });
 
+function updateGroupEdges(nodeId) {
+  Object.entries(groups).forEach(([groupId, group]) => {
+    if (!group.memberIds.includes(nodeId)) return;
+
+    // This node is in a group — check its new edges
+    cy.getElementById(nodeId).connectedEdges().forEach(edge => {
+      const sourceId = edge.data('source');
+      const targetId = edge.data('target');
+      const otherId = sourceId === nodeId ? targetId : sourceId;
+
+      // Skip if the other end is also in the group
+      if (group.memberIds.includes(otherId)) return;
+
+      // Skip if the group already has an edge to this node
+      const alreadyConnected = cy.getElementById(groupId).connectedEdges().some(e =>
+        (e.data('source') === groupId && e.data('target') === otherId) ||
+        (e.data('target') === groupId && e.data('source') === otherId)
+      );
+      if (alreadyConnected) return;
+
+      // Check inheritance setting
+      const potential = edge.data('potential') || false;
+      if (settings.inheritance === 'none') return;
+      if (settings.inheritance === 'solid' && potential) return;
+      if (settings.inheritance === 'dashed' && !potential) return;
+
+      // Add the inherited edge
+      const newEdge = {
+        data: {
+          id: crypto.randomUUID(),
+          source: groupId,
+          target: otherId,
+          strength: edge.data('strength') || 5,
+          potential
+        }
+      };
+      graphModel.edges.push(newEdge);
+      const added = cy.add(newEdge);
+      added.style({
+        'line-color': getStrengthColor(newEdge.data.strength),
+        'line-style': potential ? 'dashed' : 'solid'
+      });
+    });
+  });
+}
+
 cy.on('dragfreeon', 'node', (e) => {
   const dragged = e.target;
   const position = dragged.position();
@@ -948,6 +1176,7 @@ cy.on('dragfreeon', 'node', (e) => {
     li.textContent = dragged.data('label') || 'Unnamed';
     list.appendChild(li);
   }
+  //updateAllGroupProgress();
 });
 
 document.getElementById('btn-help').addEventListener('click', () => {
@@ -990,10 +1219,10 @@ function loadStarterNetwork() {
   // Nodes
   const people = [
     { id: 'p1', label: 'Lenny Vonnegut', institution: 'Oberlin', role: 'Professor', email: 'Vonny@lizard.edu', comments: 'Leading researcher in network theory.', position: { x: 300, y: 200 } },
-    { id: 'p2', label: 'Jenny L. Borges', institution: 'University of Toronto', role: 'PhD Student', email: 'circularAvenues@buenosaires.edu', comments: 'Alice\'s advisee.', position: { x: 450, y: 350 } },
-    { id: 'p3', label: 'Leonardo Szymborska', institution: 'Stanford', role: 'Professor', email: 'Lsz@birthday.edu', comments: 'Collaborates with Alice on grants.', position: { x: 150, y: 350 } },
-    { id: 'p4', label: 'Daisy Bell', institution: 'Stanford', role: 'Researcher', email: 'DBell@bell.labs.edu', comments: 'Works closely with Carol.', position: { x: 150, y: 500 } },
-    { id: 'p5', label: 'P.D.Q. Bach', institution: 'Oberlin', role: 'Professor', email: 'SeventeenTwelve@overture.org', comments: 'Potential collaborator, met at conference.', position: { x: 500, y: 150 } },
+    { id: 'p2', label: 'Jenny L. Borges', institution: 'University of Toronto', role: 'PhD Student', email: 'circularAvenues@buenosaires.edu', comments: 'He likes labyrinthes.', position: { x: 450, y: 350 } },
+    { id: 'p3', label: 'Leonardo Szymborska', institution: 'Stanford', role: 'Professor', email: 'Lsz@birthday.edu', comments: 'Aloofy Precise.', position: { x: 150, y: 350 } },
+    { id: 'p4', label: 'Daisy Bell', institution: 'Stanford', role: 'Researcher', email: 'DBell@bell.labs.edu', comments: 'Bycicle Built for Two.', position: { x: 150, y: 500 } },
+    { id: 'p5', label: 'P.D.Q. Bach', institution: 'Oberlin', role: 'Professor', email: 'SeventeenTwelve@overture.org', comments: 'The greatest son of J.S. Bach.', position: { x: 500, y: 150 } },
   ];
 
   people.forEach(p => {
@@ -1102,6 +1331,450 @@ const existing = localStorage.getItem('network');
 if (!existing) {
   loadStarterNetwork();
 }
+
+const paints = {};
+let activePaint = null;
+
+function renderPaintList() {
+  const list = document.getElementById('paint-list');
+  list.innerHTML = '';
+
+  if (Object.keys(paints).length === 0) {
+    list.innerHTML = '<div style="font-size:13px;color:#999;">No paints yet.</div>';
+    return;
+  }
+
+  Object.entries(paints).forEach(([id, paint]) => {
+    const item = document.createElement('div');
+    item.className = 'paint-item' + (activePaint === id ? ' active' : '');
+
+    const swatch = document.createElement('div');
+    swatch.className = 'paint-swatch';
+    swatch.style.background = getInstitutionColor(paint.institution);
+
+    const labelEl = document.createElement('div');
+    labelEl.className = 'paint-item-label';
+    labelEl.textContent = paint.name;
+
+    const sub = document.createElement('div');
+    sub.className = 'paint-item-sub';
+    sub.textContent = [paint.role, paint.institution].filter(Boolean).join(' · ');
+
+    const del = document.createElement('button');
+    del.className = 'paint-delete';
+    del.textContent = '✕';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      delete paints[id];
+      if (activePaint === id) deactivatePaint();
+      renderPaintList();
+    });
+
+    item.appendChild(swatch);
+    item.appendChild(labelEl);
+    item.appendChild(sub);
+    item.appendChild(del);
+
+    // Click to activate/deactivate
+    item.addEventListener('click', () => {
+      if (activePaint === id) {
+        deactivatePaint();
+      } else {
+        activePaint = id;
+        document.body.classList.add('paint-mode');
+        cy.nodes().forEach(n => n.ungrabify());
+        renderPaintList();
+      }
+    });
+
+    list.appendChild(item);
+  });
+}
+
+function deactivatePaint() {
+  activePaint = null;
+  document.body.classList.remove('paint-mode');
+  cy.nodes().forEach(n => n.grabify());
+  renderPaintList();
+}
+
+function applyPaint(node) {
+  const paint = paints[activePaint];
+  if (!paint) return;
+
+  node.data('institution', paint.institution);
+  node.data('role', paint.role);
+  node.data('comments', paint.comments);
+  node.style('background-color', getInstitutionColor(paint.institution));
+
+  // Merge tags
+  const existingTags = node.data('tags') || [];
+  const paintTags = paint.tags || [];
+  const mergedTags = [...new Set([...existingTags, ...paintTags])];
+  node.data('tags', mergedTags);
+  modelNode.data.tags = mergedTags;
+  // Sync to graphModel
+  const modelNode = graphModel.nodes.find(n => n.data.id === node.id());
+  if (modelNode) {
+    modelNode.data.institution = paint.institution;
+    modelNode.data.role = paint.role;
+    modelNode.data.comments = paint.comments;
+    //renderTagChips(mergedTags, 'tag-container', (tag) => removeTagFromNode(node, tag))
+    refreshTagDisplay();
+  }
+
+    // If this node's panel is currently open, refresh it
+  if (panelNode && panelNode.id() === node.id()) {
+    document.getElementById('panel-institution').value = paint.institution || '';
+    document.getElementById('panel-role').value = paint.role || '';
+    document.getElementById('panel-comments').value = paint.comments || '';
+  }
+
+  // Flash border to confirm paint was applied
+  node.style({ 'border-width': 3, 'border-color': '#f39c12' });
+  setTimeout(() => node.style({ 'border-width': 0 }), 400);
+}
+
+// Add paint button
+document.getElementById('btn-add-paint').addEventListener('click', () => {
+  const name = document.getElementById('new-paint-name').value.trim();
+  if (!name) return;
+
+  const id = crypto.randomUUID();
+  paints[id] = {
+    name,
+    institution: document.getElementById('new-paint-institution').value.trim(),
+    role: document.getElementById('new-paint-role').value.trim(),
+    tags: [...newPaintTags],
+    comments: document.getElementById('new-paint-comments').value.trim()
+  };
+
+  // Clear form
+  document.getElementById('new-paint-name').value = '';
+  document.getElementById('new-paint-institution').value = '';
+  document.getElementById('new-paint-role').value = '';
+  document.getElementById('new-paint-comments').value = '';
+
+  newPaintTags = [];
+  renderPaintTagChips();
+
+  renderPaintList();
+});
+
+// Toggle paint panel
+document.getElementById('btn-paint-panel').addEventListener('click', () => {
+  document.getElementById('paint-panel').classList.toggle('open');
+});
+
+document.getElementById('paint-panel-close').addEventListener('click', () => {
+  document.getElementById('paint-panel').classList.remove('open');
+});
+
+// Global tag color registry so tags have consistent colors everywhere
+const tagColors = {};
+const tagPalette = [
+  '#e74c3c', '#3498db', '#2ecc71', '#f39c12',
+  '#9b59b6', '#1abc9c', '#e67e22', '#e91e63',
+  '#00bcd4', '#8bc34a'
+];
+
+function getTagColor(tag) {
+  const key = tag.trim().toLowerCase();
+  if (!tagColors[key]) {
+    const index = Object.keys(tagColors).length % tagPalette.length;
+    tagColors[key] = tagPalette[index];
+  }
+  return tagColors[key];
+}
+
+function renderTagChips(tags, containerId, onRemove) {
+  const container = document.getElementById(containerId);
+  container.innerHTML = '';
+  (tags || []).forEach(tag => {
+    const chip = document.createElement('span');
+    chip.className = 'tag-chip';
+    chip.style.background = getTagColor(tag);
+    chip.textContent = tag;
+
+    if (onRemove) {
+      const btn = document.createElement('button');
+      btn.className = 'tag-remove';
+      btn.textContent = '✕';
+      btn.addEventListener('click', () => onRemove(tag));
+      chip.appendChild(btn);
+    }
+
+    container.appendChild(chip);
+  });
+}
+
+function addTagToNode(node, tag) {
+  tag = tag.trim();
+  if (!tag) return;
+
+  const existing = node.data('tags') || [];
+  if (existing.map(t => t.toLowerCase()).includes(tag.toLowerCase())) return;
+
+  const updated = [...existing, tag];
+  node.data('tags', updated);
+
+  const modelNode = graphModel.nodes.find(n => n.data.id === node.id());
+  if (modelNode) modelNode.data.tags = updated;
+
+  // Ensure color is registered
+  getTagColor(tag);
+
+  //renderTagChips(updated, 'tag-container', (removedTag) => {
+  //  removeTagFromNode(node, removedTag);
+  //});
+  updateAllGroupProgress();
+  refreshTagDisplay();
+}
+
+function removeTagFromNode(node, tag) {
+  const updated = (node.data('tags') || []).filter(t => t !== tag);
+  node.data('tags', updated);
+
+  const modelNode = graphModel.nodes.find(n => n.data.id === node.id());
+  if (modelNode) modelNode.data.tags = updated;
+
+  //renderTagChips(updated, 'tag-container', (removedTag) => {
+  //  removeTagFromNode(node, removedTag);
+  //});
+  updateAllGroupProgress();
+  refreshTagDisplay();
+}
+
+// Tag input handler in node panel
+document.getElementById('btn-add-tag').addEventListener('click', () => {
+  if (!panelNode) return;
+  const input = document.getElementById('panel-tag-input');
+  addTagToNode(panelNode, input.value);
+  input.value = '';
+});
+
+document.getElementById('panel-tag-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    if (!panelNode) return;
+    addTagToNode(panelNode, e.target.value);
+    e.target.value = '';
+  }
+});
+
+function refreshTagDisplay() {
+  if (!panelNode) return;
+  const tags = panelNode.data('tags') || [];
+  renderTagChips(tags, 'tag-container', (tag) => {
+    const updated = (panelNode.data('tags') || []).filter(t => t !== tag);
+    panelNode.data('tags', updated);
+    const modelNode = graphModel.nodes.find(n => n.data.id === panelNode.id());
+    if (modelNode) modelNode.data.tags = updated;
+    refreshTagDisplay();
+  });
+}
+
+let newPaintTags = [];
+
+function renderPaintTagChips() {
+  renderTagChips(newPaintTags, 'paint-tag-container', (tag) => {
+    newPaintTags = newPaintTags.filter(t => t !== tag);
+    renderPaintTagChips();
+  });
+}
+
+document.getElementById('btn-add-paint-tag').addEventListener('click', () => {
+  const input = document.getElementById('new-paint-tags');
+  const tag = input.value.trim();
+  if (!tag || newPaintTags.map(t => t.toLowerCase()).includes(tag.toLowerCase())) return;
+  newPaintTags.push(tag);
+  getTagColor(tag);
+  renderPaintTagChips();
+  input.value = '';
+});
+
+document.getElementById('new-paint-tags').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const tag = e.target.value.trim();
+    if (!tag || newPaintTags.map(t => t.toLowerCase()).includes(tag.toLowerCase())) return;
+    newPaintTags.push(tag);
+    getTagColor(tag);
+    renderPaintTagChips();
+    e.target.value = '';
+  }
+});
+
+const goldenStandard = {}; // tag -> minimum count
+
+// Settings panel toggle
+document.getElementById('btn-settings').addEventListener('click', () => {
+  document.getElementById('settings-panel').classList.toggle('open');
+});
+
+document.getElementById('settings-panel-close').addEventListener('click', () => {
+  document.getElementById('settings-panel').classList.remove('open');
+});
+
+// Node size scaling
+document.getElementById('setting-base-size').addEventListener('input', (e) => {
+  settings.baseSize = parseInt(e.target.value);
+  cy.nodes().forEach(n => updateNodeSize(n));
+});
+
+document.getElementById('setting-size-per-edge').addEventListener('input', (e) => {
+  settings.sizePerEdge = parseInt(e.target.value);
+  cy.nodes().forEach(n => updateNodeSize(n));
+});
+
+// Update updateNodeSize to use settings
+function updateNodeSize(node) {
+  if (node.data('isGroup')) return; // don't resize group nodes
+  const degree = node.connectedEdges().length;
+  const size = settings.baseSize + (degree * settings.sizePerEdge);
+  node.style({ width: size, height: size });
+}
+
+// Default edge strength slider
+document.getElementById('setting-default-strength').addEventListener('input', (e) => {
+  settings.defaultStrength = parseInt(e.target.value);
+  document.getElementById('setting-strength-display').textContent = e.target.value;
+});
+
+// Default edge style
+document.getElementById('setting-default-style').addEventListener('change', (e) => {
+  settings.defaultStyle = e.target.value;
+});
+
+// Group edge inheritance
+document.getElementById('setting-inheritance').addEventListener('change', (e) => {
+  settings.inheritance = e.target.value;
+});
+
+// Golden standard
+function renderGoldenStandard() {
+  const list = document.getElementById('golden-standard-list');
+  list.innerHTML = '';
+
+  if (Object.keys(goldenStandard).length === 0) {
+    list.innerHTML = '<div style="font-size:12px;color:#999;">No tags defined yet.</div>';
+    return;
+  }
+
+  Object.entries(goldenStandard).forEach(([tag, count]) => {
+    const row = document.createElement('div');
+    row.className = 'golden-tag-row';
+
+    const chip = document.createElement('span');
+    chip.className = 'golden-tag-chip';
+    chip.style.background = getTagColor(tag);
+    chip.textContent = tag;
+
+    const countEl = document.createElement('span');
+    countEl.className = 'golden-tag-count';
+    countEl.textContent = `×${count}`;
+
+    const del = document.createElement('button');
+    del.className = 'golden-tag-remove';
+    del.textContent = '✕';
+    del.addEventListener('click', () => {
+      delete goldenStandard[tag];
+      renderGoldenStandard();
+      updateAllGroupProgress();
+    });
+
+    row.appendChild(chip);
+    row.appendChild(countEl);
+    row.appendChild(del);
+    list.appendChild(row);
+  });
+}
+
+document.getElementById('btn-add-golden-tag').addEventListener('click', () => {
+  const tag = document.getElementById('golden-tag-input').value.trim();
+  const count = parseInt(document.getElementById('golden-tag-count').value) || 1;
+  if (!tag) return;
+
+  goldenStandard[tag.toLowerCase()] = count;
+  getTagColor(tag); // ensure color registered
+  document.getElementById('golden-tag-input').value = '';
+  document.getElementById('golden-tag-count').value = 1;
+
+  renderGoldenStandard();
+  updateAllGroupProgress();
+});
+
+document.getElementById('golden-tag-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('btn-add-golden-tag').click();
+});
+
+// Calculate how close a group is to the golden standard
+function getGroupProgress(groupId) {
+  const group = groups[groupId];
+  if (!group || Object.keys(goldenStandard).length === 0) return null;
+
+  const tagCounts = {};
+  group.memberIds.forEach(id => {
+    const tags = cy.getElementById(id).data('tags') || [];
+    tags.forEach(tag => {
+      const key = tag.toLowerCase();
+      tagCounts[key] = (tagCounts[key] || 0) + 1;
+    });
+  });
+
+  let met = 0;
+  const total = Object.keys(goldenStandard).length;
+
+  Object.entries(goldenStandard).forEach(([tag, required]) => {
+    if ((tagCounts[tag] || 0) >= required) met++;
+  });
+
+  return { met, total, complete: met === total };
+}
+
+function updateGroupProgressDisplay(groupId) {
+  const progress = getGroupProgress(groupId);
+  const node = cy.getElementById(groupId);
+  if (!node || !progress) return;
+
+  if (progress.complete) {
+    node.style({
+      'border-width': 3,
+      'border-color': '#f1c40f',
+      'border-style': 'solid'
+    });
+    // Add a label overlay showing the stamp
+    node.data('label', `${groups[groupId].label} ⭐`);
+  } else {
+    node.style({
+      'border-width': 2,
+      'border-color': '#bdc3c7'
+    });
+    const pct = Math.round((progress.met / progress.total) * 100);
+    node.data('label', `${groups[groupId].label} (${pct}%)`);
+  }
+}
+
+function updateAllGroupProgress() {
+  Object.keys(groups).forEach(groupId => {
+    updateGroupProgressDisplay(groupId);
+  });
+}
+
+document.getElementById('btn-group-email').addEventListener('click', () => {
+  if (!panelGroup) return;
+  const group = groups[panelGroup.id()];
+
+  const emails = group.memberIds
+    .map(id => cy.getElementById(id).data('email'))
+    .filter(Boolean); // skip members with no email
+
+  if (emails.length === 0) {
+    alert('No members have emails defined.');
+    return;
+  }
+
+  const mailto = `mailto:${emails.join(',')}`;
+  window.open(mailto);
+});
 
 });
 
