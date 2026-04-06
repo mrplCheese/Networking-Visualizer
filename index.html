@@ -37,6 +37,8 @@
   <textarea id="panel-comments" placeholder="Notes about this person..."></textarea>
 </div>
 
+<div id="edge-tooltip"></div>
+
 <div id="toolbar">
   <button id="btn-save">💾 Save</button>
   <button id="btn-load">📂 Load</button>
@@ -45,7 +47,19 @@
   <button id="btn-clear">🗑 Clear</button>
   <button id="btn-paint-panel">🎨 Paints</button>
   <button id="btn-settings">⚙️ Settings</button> 
+  <div id="depth-slider-wrapper">
+    <label for="setting-depth-slider">Group Depth</label>
+    <input id="setting-depth-slider" type="range" min="0" max="1" value="1" />
+    <span id="setting-depth-display">All</span>
+  </div>
   <input id="file-input" type="file" accept=".json" style="display:none" />
+  <button id="btn-filter-panel">🔍 Filters</button>
+  <button id="btn-stats-panel">📊 Stats</button>
+</div>
+
+<div id="search-box">
+  <input id="search-input" type="text" placeholder="Search names, tags, emails..." />
+  <button id="search-clear">✕</button>
 </div>
 
 <div id="edge-panel">
@@ -60,6 +74,13 @@
     <input id="panel-potential" type="checkbox" />
     Potential connection (dotted)
   </label>
+
+  <label>Tags</label>
+  <div id="edge-tag-container"></div>
+  <div id="tag-input-row">
+    <input id="edge-tag-input" type="text" placeholder="e.g. conference, introduction..." />
+    <button id="btn-add-edge-tag">+</button>
+  </div>
 
   <label>Comments</label>
   <textarea id="edge-panel-comments" placeholder="Notes about this connection..."></textarea>
@@ -169,6 +190,70 @@
   <label>Comments</label>
     <textarea id="new-paint-comments" placeholder="Default notes..."></textarea>
     <button id="btn-add-paint">Add Paint</button>
+</div>
+
+
+<div id="filter-panel">
+  <button id="filter-panel-close">✕</button>
+  <h2>Filters</h2>
+  <p style="font-size:12px;color:#666;">Active filters hide all non-matching elements.</p>
+
+  <div id="filter-list"></div>
+
+  <hr />
+  <h3>New Filter</h3>
+  <label>Field</label>
+  <select id="new-filter-field">
+    <option value="label">Name</option>
+    <option value="institution">Institution</option>
+    <option value="role">Role</option>
+    <option value="email">Email</option>
+    <option value="comments">Comments</option>
+    <option value="tags">Tags</option>
+    <option value="edge-comments">Edge Comments</option>
+    <option value="edge-tags">Edge Tags</option>
+  </select>
+
+  <label>Value</label>
+  <input id="new-filter-value" type="text" placeholder="e.g. Professor" />
+
+  <label>Match Type</label>
+  <select id="new-filter-match">
+    <option value="contains">Contains</option>
+    <option value="exact">Exact match</option>
+    <option value="not">Does not contain</option>
+  </select>
+
+  <label>Combine with others</label>
+  <select id="new-filter-combine">
+    <option value="AND">AND</option>
+    <option value="OR">OR</option>
+  </select>
+
+  <button id="btn-add-filter">Add Filter</button>
+  <button id="btn-clear-filters">Clear All</button>
+</div>
+
+
+<div id="stats-panel">
+  <button id="stats-panel-close">✕</button>
+  <h2>Network Stats</h2>
+  <button id="btn-refresh-stats">↻ Refresh</button>
+
+  <h3>Overview</h3>
+  <div id="stats-overview"></div>
+
+  <h3>Node Tags</h3>
+  <div id="stats-node-tags"></div>
+
+  <h3>Edge Tags</h3>
+  <div id="stats-edge-tags"></div>
+
+  <h3>Groups by Size</h3>
+  <div id="stats-groups"></div>
+
+  <h3>Longest Shortest Path</h3>
+  <div id="stats-path"></div>
 </div>
 
 <div id="settings-panel">
