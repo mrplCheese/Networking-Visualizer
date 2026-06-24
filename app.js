@@ -41,7 +41,8 @@ const settings = {
   sizePerEdge: 10,
   defaultStrength: 5,
   defaultStyle: 'solid',
-  inheritance: 'all'
+  inheritance: 'all',
+  textSize: 20
 };
 
 let mousepos = { x: 0, y: 0 };
@@ -58,15 +59,15 @@ let hoveredEdge = null;
 
 function addPerson(position) {
   const id = crypto.randomUUID();
-  const node = {
-    data: { id, label: "New Person", university: "none" },
-    position
-  };
-  graphModel.nodes.push(node);
-  const added = cy.add(node);
-  editLabel(added);  // <-- immediately prompt for name
-  if (activePaint) added.ungrabify(); // prevent dragging if paint mode is active
-  return added; // <-- add this
+  const nodeData = { id, label: "New Person", university: "none" };
+
+  history.execute(new AddNodeCommand(nodeData, position));
+
+  const added = cy.getElementById(id);
+  editLabel(added);
+  if (activePaint) added.ungrabify();
+
+  return added;
 }
 
 cy.on('dbltap', 'node', (e) => {
@@ -117,37 +118,206 @@ function editLabel(node) {
   });
 }
 
+class Command {
+  do() { throw new Error('do() not implemented'); }
+  undo() { throw new Error('undo() not implemented'); }
+}
 
-function addRelationship(source, target) {
-  // Check if an edge already exists between these two nodes in either direction
-  const exists = cy.edges().some(edge => 
+class CommandHistory {
+  constructor(limit = 100) {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.limit = limit;
+  }
+
+  execute(command) {
+    command.do();
+    this.undoStack.push(command);
+    if (this.undoStack.length > this.limit) this.undoStack.shift();
+    this.redoStack = []; // any new action invalidates redo history
+  }
+
+  undo() {
+    const command = this.undoStack.pop();
+    if (!command) return;
+    command.undo();
+    this.redoStack.push(command);
+  }
+
+  redo() {
+    const command = this.redoStack.pop();
+    if (!command) return;
+    command.do();
+    this.undoStack.push(command);
+  }
+}
+
+function buildDeleteCommand(nodesToDelete, edgesToDelete) {
+  const commands = [];
+
+  // Edges first, so undo (reverse order) adds nodes back before their edges
+  edgesToDelete.forEach(edge => commands.push(new DeleteEdgeCommand(edge)));
+  nodesToDelete.forEach(node => commands.push(new DeleteNodeCommand(node)));
+
+  return new CompositeCommand(commands);
+}
+
+class CompositeCommand extends Command {
+  constructor(commands) {
+    super();
+    this.commands = commands;
+  }
+  do() { this.commands.forEach(c => c.do()); }
+  undo() { [...this.commands].reverse().forEach(c => c.undo()); }
+}
+
+const history = new CommandHistory();
+
+class AddNodeCommand extends Command {
+  constructor(nodeData, position) {
+    super();
+    this.nodeData = nodeData;
+    this.position = position;
+  }
+
+  do() {
+    graphModel.nodes.push({ data: this.nodeData, position: this.position });
+    cy.add({ data: this.nodeData, position: this.position });
+  }
+
+  undo() {
+    cy.remove(cy.getElementById(this.nodeData.id));
+    graphModel.nodes = graphModel.nodes.filter(n => n.data.id !== this.nodeData.id);
+  }
+}
+
+class AddEdgeCommand extends Command {
+  constructor(edgeData) {
+    super();
+    this.edgeData = edgeData;
+  }
+
+  do() {
+    graphModel.edges.push({ data: this.edgeData });
+    const added = cy.add({ data: this.edgeData });
+    added.style({
+      'line-color': getStrengthColor(this.edgeData.strength || settings.defaultStrength),
+      'line-style': this.edgeData.potential ? 'dashed' : 'solid'
+    });
+  }
+
+  undo() {
+    cy.remove(cy.getElementById(this.edgeData.id));
+    graphModel.edges = graphModel.edges.filter(e => e.data.id !== this.edgeData.id);
+  }
+}
+
+class DeleteNodeCommand extends Command {
+  constructor(node) {
+    super();
+    this.nodeSnapshot = node.json();
+    this.connectedEdgeSnapshots = node.connectedEdges().map(e => e.json());
+    // NEW: remember which groups this node belonged to
+    this.groupMemberships = Object.entries(groups)
+      .filter(([_, g]) => g.memberIds.includes(node.id()))
+      .map(([groupId]) => groupId);
+  }
+
+  do() {
+    this.groupMemberships.forEach(groupId => {
+      groups[groupId].memberIds = groups[groupId].memberIds.filter(id => id !== this.nodeSnapshot.data.id);
+      updateGroupProgressDisplay(groupId);
+    });
+    cy.remove(cy.getElementById(this.nodeSnapshot.data.id));
+    graphModel.nodes = graphModel.nodes.filter(n => n.data.id !== this.nodeSnapshot.data.id);
+    this.connectedEdgeSnapshots.forEach(e => {
+      graphModel.edges = graphModel.edges.filter(ed => ed.data.id !== e.data.id);
+    });
+  }
+
+  undo() {
+  cy.add(this.nodeSnapshot);
+  graphModel.nodes.push({ data: this.nodeSnapshot.data, position: this.nodeSnapshot.position });
+  this.connectedEdgeSnapshots.forEach(e => {
+    cy.add(e);
+    graphModel.edges.push({ data: e.data });
+    // Restore edge styles too
+    const restoredEdge = cy.getElementById(e.data.id);
+    restoredEdge.style({
+      'line-color': getStrengthColor(e.data.strength || 5),
+      'line-style': e.data.potential ? 'dashed' : 'solid'
+    });
+  });
+
+  const restoredNode = cy.getElementById(this.nodeSnapshot.data.id);
+
+  // Restore group style if applicable
+  if (this.nodeSnapshot.data.isGroup) {
+    restoredNode.style({
+      'background-color': '#9b59b6',
+      'shape': 'roundrectangle',
+      'width': 80,
+      'height': 40
+    });
+  } else {
+    // Restore regular node style
+    restoredNode.style({
+      'background-color': getInstitutionColor(this.nodeSnapshot.data.institution)
+    });
+    updateNodeSize(restoredNode);
+  }
+
+  this.groupMemberships.forEach(groupId => {
+    groups[groupId].memberIds.push(this.nodeSnapshot.data.id);
+    updateGroupProgressDisplay(groupId);
+  });
+}
+}
+
+
+class DeleteEdgeCommand extends Command {
+  constructor(edge) {
+    super();
+    this.edgeSnapshot = edge.json();
+  }
+
+  do() {
+    cy.remove(cy.getElementById(this.edgeSnapshot.data.id));
+    graphModel.edges = graphModel.edges.filter(e => e.data.id !== this.edgeSnapshot.data.id);
+  }
+
+  undo() {
+    cy.add(this.edgeSnapshot);
+    graphModel.edges.push({ data: this.edgeSnapshot.data });
+  }
+}
+
+function addRelationship(source, target, trackHistory = true) {
+  const exists = cy.edges().some(edge =>
     (edge.data('source') === source && edge.data('target') === target) ||
     (edge.data('source') === target && edge.data('target') === source)
   );
-
   if (exists) return;
 
-  const edge = {
-    data: {
-      id: crypto.randomUUID(),
-      source,
-      target,
-      strength: settings.defaultStrength,
-      potential: settings.defaultStyle === 'dashed'
-    }
+  const edgeData = {
+    id: crypto.randomUUID(),
+    source,
+    target,
+    strength: settings.defaultStrength,
+    potential: settings.defaultStyle === 'dashed'
   };
 
-  graphModel.edges.push(edge);
-  const added = cy.add(edge);
-  updateGroupEdges(source);
-  updateGroupEdges(target);
-
+  if (trackHistory) {
+    history.execute(new AddEdgeCommand(edgeData));
+  } else {
+    // Direct mutation, no history tracking
+    graphModel.edges.push({ data: edgeData });
+    const added = cy.add({ data: edgeData });
     added.style({
-    'line-color': getStrengthColor(settings.defaultStrength),
-    'line-style': settings.defaultStyle
-    //'width': 2.5
-  });
-  updateDepthSlider();
+      'line-color': getStrengthColor(edgeData.strength),
+      'line-style': edgeData.potential ? 'dashed' : 'solid'
+    });
+  }
 }
 
 function updateNodeSize(node) {
@@ -159,7 +329,7 @@ function updateNodeSize(node) {
 
 
 cy.on('ehcomplete', (event, sourceNode, targetNode, addedEdge) => {
-  addRelationship(sourceNode.id(), targetNode.id());
+  addRelationship(sourceNode.id(), targetNode.id(), true);
   cy.remove(addedEdge); // replace temporary edge
 });
 
@@ -374,6 +544,14 @@ document.addEventListener("keydown", (e) => {
       clearSearch();
     }
   }
+  if (e.ctrlKey && e.key === 'z') {
+  e.preventDefault();
+  history.undo();
+}
+if (e.ctrlKey && e.key === 'y') { // or Ctrl+Shift+Z
+  e.preventDefault();
+  history.redo();
+}
   if (e.key === 'g') {
     createGroup();
   }
@@ -385,7 +563,7 @@ document.addEventListener("keydown", (e) => {
   // Connect every pair
   for (let i = 0; i < ids.length; i++) {
     for (let j = i + 1; j < ids.length; j++) {
-      addRelationship(ids[i], ids[j]);
+      addRelationship(ids[i], ids[j], true);
     }
   }
 
@@ -412,7 +590,7 @@ if (e.key === 't') {
     const secondGroup = [...selectedNodes];
     tieGroup.forEach(id1 => {
       secondGroup.forEach(id2 => {
-        addRelationship(id1, id2);
+        addRelationship(id1, id2, true);
       });
     });
 
@@ -576,41 +754,23 @@ cy.on('mouseout', 'node', (e) => {
 document.addEventListener('keydown', (e) => {
 
   if (e.key === 'Delete') {
-  // Delete shift-selected edges (uses the outer selectedEdges Set)
-  selectedEdges.forEach(edgeId => {
-    const edge = cy.getElementById(edgeId);
-    graphModel.edges = graphModel.edges.filter(ed => ed.data.id !== edgeId);
-    cy.remove(edge);
-  });
-  selectedEdges.clear();
+    const edgesToDelete = [
+      ...[...selectedEdges].map(id => cy.getElementById(id)),
+      ...cy.$('edge:selected')
+    ];
+    const nodesToDelete = [...cy.$('node:selected')];
 
-  // Single-selected elements (rename to avoid conflict)
-  const cySelectedEdges = cy.$('edge:selected');
-  const cySelectedNodes = cy.$('node:selected');
+    if (edgeSource && cy.$('node:selected').has(edgeSource)) {
+      edgeSource.style({ 'border-width': 0, 'border-color': '#000' });
+      edgeSource = null;
+    }
 
-  if (edgeSource && cySelectedNodes.has(edgeSource)) {
-    edgeSource.style({ 'border-width': 0, 'border-color': '#000' });
-    edgeSource = null;
+    if (edgesToDelete.length || nodesToDelete.length) {
+      history.execute(buildDeleteCommand(nodesToDelete, edgesToDelete));
+    }
+
+    selectedEdges.clear();
   }
-
-  cySelectedNodes.forEach(node => {
-    const nodeId = node.id();
-    node.connectedEdges().forEach(edge => {
-      graphModel.edges = graphModel.edges.filter(ed => ed.data.id !== edge.id());
-    });
-    graphModel.nodes = graphModel.nodes.filter(nd => nd.data.id !== nodeId);
-
-    Object.entries(groups).forEach(([groupId, group]) => {
-      if (group.memberIds.includes(nodeId)) {
-        group.memberIds = group.memberIds.filter(id => id !== nodeId);
-        updateGroupProgressDisplay(groupId);
-      }
-    });
-  });
-
-  cy.remove(cySelectedNodes);
-  cy.remove(cySelectedEdges);
-}
 });
 
 cy.on('add remove', 'edge', (e) => {
@@ -975,7 +1135,7 @@ cy.on('tap', 'node', (e) => {
 
     if (tieGroup) {
     tieGroup.forEach(id => {
-      addRelationship(id, e.target.id());
+      addRelationship(id, e.target.id(), true);
     });
     tieGroup.forEach(id => {
       cy.getElementById(id).style({ 'border-width': 0, 'border-color': '#000' });
@@ -1001,7 +1161,7 @@ cy.on('tap', 'node', (e) => {
       edgeSource = null;
       return;
     }
-    addRelationship(edgeSource.id(), e.target.id());
+    addRelationship(edgeSource.id(), e.target.id(), true);
     edgeSource.style({'border-width': 0, 'border-color': '#000000'});
     edgeSource = null;
   }
@@ -1643,7 +1803,7 @@ cy.on('dragfreeon', 'node', (e) => {
                (e.data('target') === groupId && e.data('source') === otherId);
       });
       if (!alreadyConnected && otherId !== groupId) {
-        addRelationship(groupId, otherId);
+        addRelationship(groupId, otherId, false);
       }
     }
   });
